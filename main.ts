@@ -136,27 +136,54 @@ const udEdgeMove = buildMoveTable(40320, getUDEdgePerm, (c, x) => { const p = ne
 const sliceEdgeMove = buildMoveTable(24, getSliceEdgePerm, (c, x) => { const p = new Array(4); setPerm(p, x, 0); for (let i = 0; i < 4; i++) c.ep[8+i] = p[i] + 8; }, P2MOVES);
 
 // ---------- pruning tables (BFS) ----------
-function bfsPrune(size, moves, step) {
+// Fast BFS: typed-array queue instead of per-level JS arrays.
+function bfsFast(size, step) {
   const dist = new Int8Array(size).fill(-1);
-  dist[0] = 0; let frontier = [0], d = 0;
-  while (frontier.length) {
-    const next = [];
-    for (const idx of frontier) for (const m of moves) {
-      const nidx = step(idx, m);
-      if (dist[nidx] < 0) { dist[nidx] = d + 1; next.push(nidx); }
+  const q = new Int32Array(size);
+  let qh = 0, qt = 0, d = 0;
+  dist[0] = 0; q[qt++] = 0;
+  while (qh < qt) {
+    const end = qt;
+    while (qh < end) {
+      const idx = q[qh++];
+      for (let m = 0; m < 18; m++) {
+        const nidx = step(idx, m);
+        if (dist[nidx] < 0) { dist[nidx] = d + 1; q[qt++] = nidx; }
+      }
     }
-    frontier = next; d++;
+    d++;
+  }
+  return dist;
+}
+function bfsFast10(size, step) { // same, but only the 10 phase-2 moves
+  const dist = new Int8Array(size).fill(-1);
+  const q = new Int32Array(size);
+  let qh = 0, qt = 0, d = 0;
+  dist[0] = 0; q[qt++] = 0;
+  while (qh < qt) {
+    const end = qt;
+    while (qh < end) {
+      const idx = q[qh++];
+      for (let k = 0; k < 10; k++) {
+        const nidx = step(idx, P2MOVES[k]);
+        if (dist[nidx] < 0) { dist[nidx] = d + 1; q[qt++] = nidx; }
+      }
+    }
+    d++;
   }
   return dist;
 }
 // phase 1: index = slice*2187 + twist ; slice*2048 + flip
-const pruneTwist = bfsPrune(495 * 2187, ALL18, (idx, m) => sliceMove[((idx / 2187) | 0) * 18 + m] * 2187 + twistMove[(idx % 2187) * 18 + m]);
-const pruneFlip = bfsPrune(495 * 2048, ALL18, (idx, m) => sliceMove[((idx / 2048) | 0) * 18 + m] * 2048 + flipMove[(idx % 2048) * 18 + m]);
+const pruneTwist = bfsFast(495 * 2187, (idx, m) => sliceMove[((idx / 2187) | 0) * 18 + m] * 2187 + twistMove[(idx % 2187) * 18 + m]);
+const pruneFlip = bfsFast(495 * 2048, (idx, m) => sliceMove[((idx / 2048) | 0) * 18 + m] * 2048 + flipMove[(idx % 2048) * 18 + m]);
+// phase 1, third projection: exact twist+flip distance (ignoring slice).
+// 4,478,976 states; BFS at startup, once.
+const pruneTwistFlip = bfsFast(2187 * 2048, (idx, m) => twistMove[((idx / 2048) | 0) * 18 + m] * 2048 + flipMove[(idx % 2048) * 18 + m]);
 // phase 2: index = corner*24 + sliceEdge ; udEdge*24 + sliceEdge
-const pruneCorner = bfsPrune(40320 * 24, P2MOVES, (idx, m) => cornerMove[((idx / 24) | 0) * 18 + m] * 24 + sliceEdgeMove[(idx % 24) * 18 + m]);
-const pruneUDEdge = bfsPrune(40320 * 24, P2MOVES, (idx, m) => udEdgeMove[((idx / 24) | 0) * 18 + m] * 24 + sliceEdgeMove[(idx % 24) * 18 + m]);
+const pruneCorner = bfsFast10(40320 * 24, (idx, m) => cornerMove[((idx / 24) | 0) * 18 + m] * 24 + sliceEdgeMove[(idx % 24) * 18 + m]);
+const pruneUDEdge = bfsFast10(40320 * 24, (idx, m) => udEdgeMove[((idx / 24) | 0) * 18 + m] * 24 + sliceEdgeMove[(idx % 24) * 18 + m]);
 
-const h1 = (twist, flip, slice) => Math.max(pruneTwist[slice * 2187 + twist], pruneFlip[slice * 2048 + flip]);
+const h1 = (twist, flip, slice) => Math.max(pruneTwist[slice * 2187 + twist], pruneFlip[slice * 2048 + flip], pruneTwistFlip[twist * 2048 + flip]);
 const h2 = (corner, udEdge, sliceEdge) => Math.max(pruneCorner[corner * 24 + sliceEdge], pruneUDEdge[udEdge * 24 + sliceEdge]);
 
 // ---------- search ----------
@@ -267,7 +294,7 @@ const cubies = ids.map((id) => fromFacelets(readFileSync(join(I, id, 'cube.txt')
 // Pass 1: plain solve every cube (small budget each). Pass 2: improve each
 // cube with a fixed node budget; also try the inverse cube.
 const PLAIN_BUDGET = 1500000;
-const IMPROVE_BUDGET = 9000000;
+const IMPROVE_BUDGET = 12000000;
 const FWD = [0, 1, 2, 3, 4, 5];
 const solutions = cubies.map((c) => solveCube(c, PLAIN_BUDGET, FWD));
 for (let i = 0; i < cubies.length; i++) {
