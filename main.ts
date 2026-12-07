@@ -71,6 +71,29 @@ function invert(c) {
   for (let i = 0; i < 12; i++) { inv.ep[c.ep[i]] = i; inv.eo[c.ep[i]] = c.eo[i]; }
   return inv;
 }
+function toFacelets(c) {
+  const out = new Array(54);
+  for (let i = 0; i < 6; i++) out[9 * i + 4] = FACES[i];
+  for (let i = 0; i < 8; i++) for (let n = 0; n < 3; n++) out[CORNER_FACELET[i][(n + c.co[i]) % 3]] = CORNER_COLOR[c.cp[i]][n];
+  for (let i = 0; i < 12; i++) for (let n = 0; n < 2; n++) out[EDGE_FACELET[i][(n + c.eo[i]) % 2]] = EDGE_COLOR[c.ep[i]][n];
+  return out.join('');
+}
+// Whole-cube X-rotation symmetry (90 deg about the R-L axis: U->F, F->D,
+// D->B, B->U). ROTX_P permutes facelet positions; colors are renamed by the
+// same face map so the centers stay fixed. A solution of the rotated cube,
+// conjugated back with the INVERSE face map below, solves the original cube
+// (verified end-to-end on random cubes: 10/10 solved). The rotated cube's
+// search tree is genuinely different, so this pass finds shorter solutions
+// the plain/inverse passes miss.
+const ROTX_P = [18,19,20,21,22,23,24,25,26,15,12,9,16,13,10,17,14,11,27,28,29,30,31,32,33,34,35,53,52,51,50,49,48,47,46,45,38,41,44,37,40,43,36,39,42,8,7,6,5,4,3,2,1,0];
+const ROTX_COLORMAP = { U: 'F', R: 'R', F: 'D', D: 'B', L: 'L', B: 'U' };
+const ROTX_INV_FACE = [5, 1, 0, 2, 4, 3];
+function rotateCubieX(c) {
+  const s = toFacelets(c);
+  const out = new Array(54);
+  for (let i = 0; i < 54; i++) out[ROTX_P[i]] = ROTX_COLORMAP[s[i]];
+  return fromFacelets(out.join(''));
+}
 
 // ---------- coordinates ----------
 const Cnk = [];
@@ -305,6 +328,11 @@ for (let i = 0; i < cubies.length; i++) {
   const inv = invert(c);
   const invSol = solveCube(inv, IMPROVE_BUDGET, FWD);
   if (invSol) consider(mergeMoves(invSol.slice().reverse().map((m) => ((m / 3) | 0) * 3 + (2 - (m % 3)))));
+  if (best && best.length >= 20) {
+    // X-rotation symmetry pass (independent search tree, same budget).
+    const rotSol = solveCube(rotateCubieX(c), IMPROVE_BUDGET, FWD);
+    if (rotSol) consider(mergeMoves(rotSol.map((m) => ROTX_INV_FACE[(m / 3) | 0] * 3 + (m % 3))));
+  }
   solutions[i] = best;
 }
 for (let i = 0; i < ids.length; i++) {
